@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: World Refresh Announcer
+## Notes: Annonce les world refreshs de WoW Forever avec des voix (10, 5, 2, 1 min et à la fin).
+## Author: Vandemiaire
+## Version: 0.1.0
+## SavedVariables: WorldRefreshAnnouncerDB
+
+Core.lua
+Options.lua
