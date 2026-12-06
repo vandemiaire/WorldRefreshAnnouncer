@@ -26,23 +26,12 @@ messages système, raid warnings, emotes de boss, messages UI et popups (`Static
 (`refresh`, `rafraîch`, `actualis`, modifiable), lit la durée (« 10 minutes », « 30 secondes », « 4:59 »),
 puis lance un compte à rebours. Les paliers déjà dépassés au moment de la détection ne sont pas joués.
 
-L'addon n'écrit rien dans le chat de lui-même. Seules les commandes `/wra` tapées à la main y affichent une réponse.
-
-## Commandes
-
-| Commande | Effet |
-|---|---|
-| `/wra` | Ouvre les options |
-| `/wra test [min]` | Simule un refresh (2 min par défaut) |
-| `/wra simulate <texte>` | Teste la détection sur un texte arbitraire |
-| `/wra status` / `/wra stop` | Temps restant / arrêt du compte à rebours |
-| `/wra debug` | Journalise tout événement contenant refresh/layer/world… |
-| `/wra log [n]` / `/wra clearlog` | Affiche / vide le journal (alimenté uniquement en mode debug, aussi enregistré dans les SavedVariables) |
-| `/wra keyword <mot>` | Ajoute un mot-clé de détection |
+L'addon n'écrit rien dans le chat et n'a aucune commande `/`. Tout se fait depuis le panneau d'options,
+y compris les tests (`Tester (2 min)`, `Tester (10 min)`, `Arrêter`).
 
 ## Si l'annonce n'est pas détectée
 
-1. Activer `/wra debug`.
-2. Attendre une annonce de world refresh.
-3. Lancer `/wra log`, ou ouvrir `WTF\Account\<compte>\SavedVariables\WorldRefreshAnnouncer.lua`.
-   Le texte exact et l'événement utilisé y figurent. Ajouter un mot-clé si nécessaire.
+1. Cocher `Mode debug` dans les options.
+2. Attendre une annonce de world refresh, puis quitter le jeu (ou `/reload`) pour que les SavedVariables soient écrites.
+3. Ouvrir `WTF\Account\<compte>\SavedVariables\WorldRefreshAnnouncer.lua` : le champ `log` contient le texte exact et l'événement utilisé.
+4. Si nécessaire, ajouter un mot-clé dans la liste `keywords` du même fichier, **jeu fermé**.

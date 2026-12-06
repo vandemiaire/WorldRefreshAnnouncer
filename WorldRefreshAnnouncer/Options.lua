@@ -71,7 +71,7 @@ local function Build(self)
     CreateCheck(self, "Afficher le message à l'écran", function() return db().showText end,
         function(v) db().showText = v end):SetPoint("TOPLEFT", 260, y)
     y = y - 28
-    CreateCheck(self, "Mode debug (journal consultable via /wra log)", function() return db().debug end,
+    CreateCheck(self, "Mode debug (journal dans les SavedVariables)", function() return db().debug end,
         function(v) WRA:SetDebug(v) end):SetPoint("TOPLEFT", 16, y)
 
     -- Canal audio
@@ -201,9 +201,4 @@ function ns.RegisterOptions()
 
     local category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
     Settings.RegisterAddOnCategory(category)
-    ns.category = category
-end
-
-function ns.OpenOptions()
-    Settings.OpenToCategory(ns.category:GetID())
 end

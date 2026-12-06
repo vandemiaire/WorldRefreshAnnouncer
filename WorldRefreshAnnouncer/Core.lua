@@ -100,11 +100,6 @@ local WATCHED_EVENTS = {
 -- Utilitaires
 ---------------------------------------------------------------------------
 
-local function Print(msg)
-    print("|cff33ccffWorldRefresh|r: " .. tostring(msg))
-end
-ns.Print = Print
-
 local function CopyDefaults(src, dst)
     for k, v in pairs(src) do
         if type(v) == "table" then
@@ -156,7 +151,7 @@ ns.ParseSeconds = ParseSeconds
 ---------------------------------------------------------------------------
 
 -- Le journal n'est alimenté qu'en mode debug, et n'est jamais affiché dans le
--- chat (consultable via /wra log ou les SavedVariables).
+-- chat (consultable dans les SavedVariables).
 function WRA:Log(msg)
     if not self.db.debug then return end
     local log = self.db.log
@@ -436,56 +431,3 @@ WRA:SetScript("OnEvent", function(self, event, ...)
     end
 end)
 WRA:RegisterEvent("ADDON_LOADED")
-
----------------------------------------------------------------------------
--- Commandes
----------------------------------------------------------------------------
-
-SLASH_WORLDREFRESHANNOUNCER1 = "/wra"
-SLASH_WORLDREFRESHANNOUNCER2 = "/worldrefresh"
-SlashCmdList.WORLDREFRESHANNOUNCER = function(input)
-    local cmd, arg = (input or ""):match("^%s*(%S*)%s*(.-)%s*$")
-    cmd = cmd:lower()
-
-    if cmd == "" or cmd == "config" or cmd == "options" then
-        ns.OpenOptions()
-    elseif cmd == "test" then
-        local minutes = tonumber(arg) or 2
-        WRA:Stop()
-        WRA:Sync(minutes * 60, true, "test")
-    elseif cmd == "stop" then
-        WRA:Stop()
-        Print("Compte à rebours arrêté.")
-    elseif cmd == "status" then
-        local r = WRA:GetRemaining()
-        Print(r and ("Refresh dans " .. FormatTime(r)) or "Aucun refresh en cours.")
-    elseif cmd == "debug" then
-        WRA:SetDebug(not WRA.db.debug)
-        Print("Mode debug : " .. (WRA.db.debug and "activé" or "désactivé"))
-    elseif cmd == "log" then
-        local log = WRA.db.log
-        local count = tonumber(arg) or 20
-        Print(("%d dernières entrées du journal :"):format(math.min(count, #log)))
-        for i = math.max(1, #log - count + 1), #log do print("  " .. log[i]) end
-    elseif cmd == "clearlog" then
-        wipe(WRA.db.log)
-        Print("Journal vidé.")
-    elseif cmd == "keyword" or cmd == "kw" then
-        if arg ~= "" then
-            table.insert(WRA.db.keywords, arg:lower())
-            Print("Mot-clé ajouté : " .. arg:lower())
-        end
-        Print("Mots-clés : " .. table.concat(WRA.db.keywords, ", "))
-    elseif cmd == "simulate" then
-        WRA:HandleText(arg, "simulate")
-    else
-        Print("Commandes :")
-        print("  /wra - options")
-        print("  /wra test [minutes] - simule un refresh (défaut : 2 min)")
-        print("  /wra simulate <texte> - teste la détection sur un texte")
-        print("  /wra stop | status")
-        print("  /wra debug - journalise tous les événements suspects")
-        print("  /wra log [n] | clearlog")
-        print("  /wra keyword <mot> - ajoute un mot-clé de détection")
-    end
-end
