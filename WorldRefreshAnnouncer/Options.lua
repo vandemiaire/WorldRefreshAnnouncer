@@ -67,7 +67,7 @@ local function Build(self)
 
     local y = -60
     CreateCheck(self, "Activer l'addon", function() return db().enabled end,
-        function(v) db().enabled = v; if not v then WRA:Stop() end end):SetPoint("TOPLEFT", 16, y)
+        function(v) db().enabled = v end):SetPoint("TOPLEFT", 16, y)
     CreateCheck(self, "Afficher le message à l'écran", function() return db().showText end,
         function(v) db().showText = v end):SetPoint("TOPLEFT", 260, y)
     y = y - 28
@@ -150,11 +150,11 @@ local function Build(self)
 
     -- Tests
     y = y - 14
-    CreateButton(self, "Tester (2 min)", 130, function() WRA:Stop(); WRA:Sync(120, true, "test") end)
+    CreateButton(self, "Tester (2 min)", 130, function() WRA:StartTest(120) end)
         :SetPoint("TOPLEFT", 20, y)
-    CreateButton(self, "Tester (10 min)", 130, function() WRA:Stop(); WRA:Sync(600, true, "test") end)
+    CreateButton(self, "Tester (10 min)", 130, function() WRA:StartTest(600) end)
         :SetPoint("TOPLEFT", 160, y)
-    CreateButton(self, "Arrêter", 100, function() WRA:Stop() end)
+    CreateButton(self, "Arrêter le test", 120, function() WRA:StopTest() end)
         :SetPoint("TOPLEFT", 300, y)
 
     local status = self:CreateFontString(nil, "ARTWORK", "GameFontHighlight")

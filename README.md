@@ -21,17 +21,28 @@ Le jeu ne voit les nouveaux fichiers son qu'après un redémarrage complet du cl
 
 ## Fonctionnement
 
-Le jeu ne publie pas de calendrier pour les world refreshs. L'addon repère donc l'annonce en jeu :
-messages système, raid warnings, emotes de boss, messages UI et popups (`StaticPopup`). Il cherche un mot-clé
-(`refresh`, `rafraîch`, `actualis`, modifiable), lit la durée (« 10 minutes », « 30 secondes », « 4:59 »),
-puis lance un compte à rebours. Les paliers déjà dépassés au moment de la détection ne sont pas joués.
+L'addon s'appuie uniquement sur l'API du jeu, sans lire aucun texte :
+
+| API | Rôle |
+|---|---|
+| `SHARD_TRANSFER_IMMINENT` (événement) | Le jeu propose un world refresh : début du compte à rebours |
+| `GetEvictionTimeRemaining()` | Secondes restantes avant le refresh automatique, relues 5 fois par seconde |
+| `SHARD_TRANSFER` (événement) | Le refresh a eu lieu : son « Refresh effectué » |
+| `SHARD_TRANSFER_CANCELLED` (événement) | Proposition annulée : arrêt silencieux |
+
+- Les paliers déjà dépassés quand le refresh est proposé ne sont pas joués.
+- Si le jeu repousse le refresh, les paliers redeviennent jouables.
+- Le son « Refresh effectué » est joué au moment réel du refresh, même si tu cliques sur « Refresh now » avant la fin.
+- Après la fin du compte à rebours, le jeu peut encore effectuer le refresh à tout moment. L'addon attend jusqu'à 2 minutes avant d'abandonner.
+- Si un refresh est déjà proposé lors d'un `/reload`, le compte à rebours reprend.
 
 L'addon n'écrit rien dans le chat et n'a aucune commande `/`. Tout se fait depuis le panneau d'options,
-y compris les tests (`Tester (2 min)`, `Tester (10 min)`, `Arrêter`).
+y compris les tests (`Tester (2 min)`, `Tester (10 min)`, `Arrêter le test`).
 
-## Si l'annonce n'est pas détectée
+## Mode debug
 
-1. Cocher `Mode debug` dans les options.
-2. Attendre une annonce de world refresh, puis quitter le jeu (ou `/reload`) pour que les SavedVariables soient écrites.
-3. Ouvrir `WTF\Account\<compte>\SavedVariables\WorldRefreshAnnouncer.lua` : le champ `log` contient le texte exact et l'événement utilisé.
-4. Si nécessaire, ajouter un mot-clé dans la liste `keywords` du même fichier, **jeu fermé**.
+Cocher `Mode debug` dans les options pour journaliser les propositions, refreshs et annulations, avec le temps restant.
+Le journal est écrit dans le champ `log` de `WTF\Account\<compte>\SavedVariables\WorldRefreshAnnouncer.lua`
+quand on quitte le jeu ou fait un `/reload`.
+
+Merci à l'addon [WorldSync](https://github.com/reflectedreverb/WorldSync) (ReflectedReverb, GPL-3.0), dont le code a permis d'identifier ces API.

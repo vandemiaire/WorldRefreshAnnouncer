@@ -17,7 +17,7 @@ ns.THRESHOLDS = {
     { key = "done", seconds = 0,   label = "Refresh effectué" },
 }
 
--- Si une annonce arrive à 9:57, le palier 10 min se déclenche quand même.
+-- Si le refresh est proposé à 9:57 du terme, le palier 10 min se déclenche quand même.
 local GRACE = 5
 
 -- Sons intégrés au jeu.
@@ -67,8 +67,6 @@ local DEFAULTS = {
     voiceLang = "auto",
     showText  = true,
     debug     = false,
-    -- Mots-clés recherchés (texte en minuscules, recherche littérale).
-    keywords  = { "refresh", "rafraîch", "rafraich", "actualis" },
     alerts    = { m10 = true, m5 = true, m2 = true, m1 = true, done = true },
     sounds    = {
         m10  = "voice:10",
@@ -83,19 +81,6 @@ local DEFAULTS = {
 ns.DEFAULTS = DEFAULTS
 ns.CHANNELS = { "Master", "SFX", "Music", "Ambience", "Dialog" }
 
--- Événements où une annonce de refresh peut apparaître.
-local WATCHED_EVENTS = {
-    "CHAT_MSG_SYSTEM",
-    "CHAT_MSG_RAID_WARNING",
-    "CHAT_MSG_RAID_BOSS_EMOTE",
-    "CHAT_MSG_RAID_BOSS_WHISPER",
-    "CHAT_MSG_MONSTER_EMOTE",
-    "CHAT_MSG_MONSTER_YELL",
-    "RAID_BOSS_EMOTE",
-    "RAID_BOSS_WHISPER",
-    "UI_INFO_MESSAGE",
-}
-
 ---------------------------------------------------------------------------
 -- Utilitaires
 ---------------------------------------------------------------------------
@@ -104,7 +89,7 @@ local function CopyDefaults(src, dst)
     for k, v in pairs(src) do
         if type(v) == "table" then
             if type(dst[k]) ~= "table" then dst[k] = {} end
-            -- Les listes (mots-clés, log) ne sont copiées que si absentes.
+            -- Les listes (log) ne sont pas recopiées.
             if #v == 0 then CopyDefaults(v, dst[k]) elseif #dst[k] == 0 and k ~= "log" then
                 for i, item in ipairs(v) do dst[k][i] = item end
             end
@@ -114,37 +99,11 @@ local function CopyDefaults(src, dst)
     end
 end
 
-local function CleanText(text)
-    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
-    return text
-end
-
 local function FormatTime(seconds)
     seconds = math.max(0, math.floor(seconds + 0.5))
     return ("%d:%02d"):format(math.floor(seconds / 60), seconds % 60)
 end
 ns.FormatTime = FormatTime
-
-function WRA:MatchesKeyword(lower)
-    for _, kw in ipairs(self.db.keywords) do
-        if kw ~= "" and lower:find(kw:lower(), 1, true) then return true end
-    end
-    return false
-end
-
--- Renvoie (secondes, précis) ou nil. "précis" = la valeur contient des secondes.
-local function ParseSeconds(lower)
-    local mins = lower:match("(%d+)%s*min")
-    local secs = lower:match("(%d+)%s*sec")
-    if mins or secs then
-        return (tonumber(mins) or 0) * 60 + (tonumber(secs) or 0), secs ~= nil
-    end
-    local m, s = lower:match("(%d+):(%d%d)")
-    if m then
-        return tonumber(m) * 60 + tonumber(s), true
-    end
-end
-ns.ParseSeconds = ParseSeconds
 
 ---------------------------------------------------------------------------
 -- Debug / journal
@@ -218,11 +177,28 @@ end
 
 ---------------------------------------------------------------------------
 -- Compte à rebours
+--
+-- Basé uniquement sur l'API du jeu (WoW Forever) :
+--   SHARD_TRANSFER_IMMINENT  : le jeu propose un world refresh ;
+--   GetEvictionTimeRemaining : secondes avant le refresh automatique ;
+--   SHARD_TRANSFER           : le refresh a eu lieu ;
+--   SHARD_TRANSFER_CANCELLED : la proposition est annulée.
+-- Une fois le compte à rebours écoulé, le jeu peut encore effectuer le
+-- refresh à tout moment : le son « Refresh effectué » attend SHARD_TRANSFER.
 ---------------------------------------------------------------------------
 
+-- Délai après la fin du compte à rebours au-delà duquel on abandonne une
+-- proposition que le jeu n'a jamais terminée.
+local STALE_OFFER = 120
+
+local function EvictionTimeRemaining()
+    local left = GetEvictionTimeRemaining and GetEvictionTimeRemaining()
+    return left and left > 0 and left or nil
+end
+
 function WRA:Alert(threshold)
-    -- Palier décoché dans les options : ni son ni message.
-    if not self.db.alerts[threshold.key] then return end
+    -- Addon désactivé ou palier décoché dans les options : ni son ni message.
+    if not self.db.enabled or not self.db.alerts[threshold.key] then return end
 
     local msg
     if threshold.seconds == 0 then
@@ -237,156 +213,119 @@ function WRA:Alert(threshold)
     end
 end
 
-function WRA:Sync(seconds, precise, source)
-    local now = GetTime()
-    if self.endTime then
-        local remaining = self.endTime - now
-        -- Un texte "5 minutes" reste affiché pendant une minute entière : on ne
-        -- resynchronise que si l'écart dépasse la précision du texte.
-        local tolerance = precise and 3 or 61
-        if math.abs(remaining - seconds) <= tolerance then return end
-        self:Log(("Resynchronisation (%s) : %s -> %s"):format(source, FormatTime(remaining), FormatTime(seconds)))
-    else
-        self.fired = {}
-        self:Log(("Compte à rebours démarré (%s) : %s"):format(source, FormatTime(seconds)))
+-- Temps restant (secondes) avant le refresh, ou nil si aucun n'est proposé.
+function WRA:GetRemaining()
+    if self.testEnd then
+        return math.max(0, self.testEnd - GetTime())
     end
+    if self.offered then
+        return EvictionTimeRemaining() or 0
+    end
+end
 
-    self.endTime = now + seconds
-    for _, t in ipairs(ns.THRESHOLDS) do
-        if t.seconds > seconds + GRACE then
-            self.fired[t.key] = true             -- palier déjà passé : on ne le joue pas
-        elseif self.fired[t.key] and t.seconds < seconds - GRACE then
-            self.fired[t.key] = nil              -- le refresh a été repoussé
-        end
+function WRA:IsActive()
+    return self.offered or self.testEnd ~= nil
+end
+
+-- Le jeu propose un refresh (ou un refresh était déjà en cours au chargement).
+function WRA:OnOffer(source)
+    if not self.offered then
+        self.fired, self.primed, self.zeroSince = {}, false, nil
     end
+    self.offered, self.testEnd = true, nil
+    self:Log(("Refresh proposé (%s), temps restant : %s"):format(source, tostring(EvictionTimeRemaining())))
     self:Tick()
 end
 
-function WRA:Tick()
-    if not self.endTime then return end
-    local remaining = self.endTime - GetTime()
-    local toFire
-    for _, t in ipairs(ns.THRESHOLDS) do
-        if not self.fired[t.key] and remaining <= t.seconds then
-            self.fired[t.key] = true
-            toFire = t -- si plusieurs paliers sont franchis d'un coup, on ne joue que le dernier
-        end
-    end
-    if toFire then self:Alert(toFire) end
-    if remaining <= 0 then self:Stop() end
+-- Simulation depuis le panneau d'options.
+function WRA:StartTest(seconds)
+    self:Stop()
+    self.fired, self.primed = {}, false
+    self.testEnd = GetTime() + seconds
+    self:Tick()
 end
 
-function WRA:Finish()
-    if self.endTime and not self.fired.done then
+-- Arrête la simulation ; un vrai refresh en cours reprend son compte à rebours.
+function WRA:StopTest()
+    if not self.testEnd then return end
+    self:Stop()
+    if EvictionTimeRemaining() then self:OnOffer("reprise après test") end
+end
+
+function WRA:OnTransfer(source)
+    if self:IsActive() and not self.fired.done then
         self.fired.done = true
+        self:Log("Refresh effectué (" .. source .. ")")
         self:Alert(ns.THRESHOLDS[#ns.THRESHOLDS])
     end
+    local wasTest = self.testEnd ~= nil
     self:Stop()
+    if wasTest and EvictionTimeRemaining() then self:OnOffer("reprise après test") end
 end
 
 function WRA:Stop()
-    self.endTime = nil
+    self.offered, self.testEnd, self.zeroSince = false, nil, nil
 end
 
-function WRA:GetRemaining()
-    return self.endTime and (self.endTime - GetTime())
-end
+function WRA:Tick()
+    if not self:IsActive() then return end
+    local remaining = self:GetRemaining()
 
----------------------------------------------------------------------------
--- Détection
----------------------------------------------------------------------------
-
-function WRA:HandleText(text, source)
-    if not self.db.enabled or type(text) ~= "string" or text == "" then return end
-    text = CleanText(text)
-    local lower = text:lower()
-    if not self:MatchesKeyword(lower) then return end
-
-    if self.lastLogged ~= source .. text then
-        self.lastLogged = source .. text
-        self:Log(("Annonce [%s] : %s"):format(source, text))
-    end
-
-    local seconds, precise = ParseSeconds(lower)
-    if seconds and seconds > 0 and seconds <= 3600 then
-        self:Sync(seconds, precise, source)
-    elseif not seconds then
-        local remaining = self:GetRemaining()
-        if remaining and remaining < 90 then
-            -- Message sans durée peu avant la fin : on considère le refresh terminé.
-            self:Finish()
-        end
-    end
-end
-
-local function ScanPopups()
-    for i = 1, (STATICPOPUP_NUMDIALOGS or 4) do
-        local f = _G["StaticPopup" .. i]
-        if f and f:IsShown() then
-            local fs = f.text or f.Text or _G["StaticPopup" .. i .. "Text"]
-            local txt = fs and fs.GetText and fs:GetText()
-            if txt then WRA:HandleText(txt, "popup:" .. tostring(f.which)) end
-        end
-    end
-end
-
----------------------------------------------------------------------------
--- Mode debug : écoute tous les événements pour trouver l'annonce exacte
----------------------------------------------------------------------------
-
-local debugFrame = CreateFrame("Frame")
-local DEBUG_EXTRA = { "layer", "couche", "world", "monde" }
-local TIMER_EVENTS = { START_TIMER = true, STOP_TIMER_OF_TYPE = true }
-
-debugFrame:SetScript("OnEvent", function(_, event, ...)
-    local n = select("#", ...)
-    local hit = TIMER_EVENTS[event]
-    local parts = {}
-    for i = 1, n do
-        local v = select(i, ...)
-        parts[i] = tostring(v)
-        if not hit and type(v) == "string" then
-            local lower = v:lower()
-            if WRA:MatchesKeyword(lower) then
-                hit = true
-            else
-                for _, kw in ipairs(DEBUG_EXTRA) do
-                    if lower:find(kw, 1, true) then hit = true break end
+    -- Paliers déjà dépassés quand le refresh est découvert : on ne les joue pas.
+    -- Si le jeu repousse le refresh, les paliers redeviennent jouables.
+    -- Tant que le jeu n'a pas encore fourni de durée (0), on attend.
+    if remaining > 0 or self.primed then
+        local toFire
+        for _, t in ipairs(ns.THRESHOLDS) do
+            if t.seconds > 0 then
+                if not self.primed and t.seconds > remaining + GRACE then
+                    self.fired[t.key] = true
+                elseif self.fired[t.key] and t.seconds < remaining - GRACE then
+                    self.fired[t.key] = nil
+                elseif not self.fired[t.key] and remaining <= t.seconds then
+                    self.fired[t.key] = true
+                    toFire = t -- plusieurs paliers franchis d'un coup : on ne joue que le dernier
                 end
             end
         end
+        self.primed = true
+        if toFire then self:Alert(toFire) end
     end
-    if hit then
-        WRA:Log(event .. " : " .. table.concat(parts, " | "))
+
+    if remaining <= 0 then
+        if self.testEnd then
+            self:OnTransfer("test")
+        else
+            self.zeroSince = self.zeroSince or GetTime()
+            if GetTime() - self.zeroSince > STALE_OFFER then
+                self:Log("Proposition abandonnée : aucun refresh après la fin du compte à rebours")
+                self:Stop()
+            end
+        end
+    else
+        self.zeroSince = nil
     end
-end)
+end
+
+---------------------------------------------------------------------------
+-- Debug
+---------------------------------------------------------------------------
 
 function WRA:SetDebug(on)
     self.db.debug = on and true or false
-    if self.db.debug then
-        debugFrame:RegisterAllEvents()
-        debugFrame:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-    else
-        debugFrame:UnregisterAllEvents()
-    end
 end
 
 ---------------------------------------------------------------------------
 -- Boucle et événements
 ---------------------------------------------------------------------------
 
-local tickElapsed, popupElapsed = 0, 0
+local tickElapsed = 0
 WRA:SetScript("OnUpdate", function(self, elapsed)
     if not self.db then return end
     tickElapsed = tickElapsed + elapsed
-    popupElapsed = popupElapsed + elapsed
     if tickElapsed >= 0.2 then
         tickElapsed = 0
         self:Tick()
-    end
-    if popupElapsed >= 1 then
-        popupElapsed = 0
-        if self.db.enabled then ScanPopups() end
     end
 end)
 
@@ -410,24 +349,31 @@ WRA:SetScript("OnEvent", function(self, event, ...)
             end
             self.db.dbVersion = 3
         end
+        -- v4 : détection par l'API ; les mots-clés ne servent plus.
+        if self.db.dbVersion < 4 then
+            self.db.keywords = nil
+            self.db.dbVersion = 4
+        end
         -- Plus de messages dans le chat ; journal conservé seulement en mode debug.
         self.db.chatPrint = nil
         if not self.db.debug then wipe(self.db.log) end
         self.fired = {}
-        for _, ev in ipairs(WATCHED_EVENTS) do
-            pcall(self.RegisterEvent, self, ev)
+        for _, ev in ipairs({ "PLAYER_LOGIN", "SHARD_TRANSFER_IMMINENT", "SHARD_TRANSFER", "SHARD_TRANSFER_CANCELLED" }) do
+            self:RegisterEvent(ev)
         end
-        self:SetDebug(self.db.debug)
         if ns.RegisterOptions then ns.RegisterOptions() end
         self:UnregisterEvent("ADDON_LOADED")
-        return
-    end
-
-    if event == "UI_INFO_MESSAGE" then
-        local _, msg = ...
-        self:HandleText(msg, event)
-    else
-        self:HandleText((...), event)
+    elseif event == "PLAYER_LOGIN" then
+        -- Un refresh peut déjà être proposé avant un /reload.
+        if EvictionTimeRemaining() then self:OnOffer("connexion") end
+        self:UnregisterEvent("PLAYER_LOGIN")
+    elseif event == "SHARD_TRANSFER_IMMINENT" then
+        self:OnOffer(event)
+    elseif event == "SHARD_TRANSFER" then
+        self:OnTransfer(event)
+    elseif event == "SHARD_TRANSFER_CANCELLED" then
+        self:Log("Refresh annulé")
+        self:Stop()
     end
 end)
 WRA:RegisterEvent("ADDON_LOADED")
